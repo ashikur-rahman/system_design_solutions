@@ -1,0 +1,391 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Interactive Caching Mechanisms — System Design</title>
+<style>
+  :root{
+    --bg:#0b1220; --panel:#0f172a; --ink:#e5f0ff; --muted:#93a4c3;
+    --accent:#61dafb; --accent2:#a7f3d0; --warn:#fbbf24; --danger:#fb7185;
+    --ok:#34d399;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:linear-gradient(180deg,#0b1220 0%,#0b1220 60%,#0b182e 100%);color:var(--ink);font-family: ui-sans-serif,system-ui,-apple-system,Segoe UI,Roboto,Inter,Arial;line-height:1.6}
+  header{position:sticky;top:0;backdrop-filter: blur(10px);background:rgba(11,18,32,.7);border-bottom:1px solid #1e293b;z-index:50}
+  .wrap{max-width:1080px;margin:0 auto;padding:16px}
+  h1{font-size:clamp(24px,5vw,40px);margin:8px 0 6px;letter-spacing:.3px}
+  h2{font-size:clamp(18px,4vw,26px);margin:22px 0 10px}
+  p{color:var(--ink);opacity:.92}
+  .sub{color:var(--muted)}
+  .grid{display:grid;gap:16px;grid-template-columns:repeat(auto-fit,minmax(280px,1fr))}
+  .card{background:linear-gradient(180deg,#0f172a,#0c1a33);border:1px solid #19233a;border-radius:16px;padding:16px}
+  .pill{display:inline-flex;align-items:center;gap:8px;border:1px solid #1f2a44;border-radius:999px;padding:6px 10px;margin:4px 6px 0 0;font-size:12px;color:#cfe3ff;background:#0e203d}
+  code, .kbd{font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;background:#0a1a30;border:1px solid #163155;padding:2px 6px;border-radius:6px}
+  details{background:#0e1a30;border:1px solid #1c2b49;border-radius:12px;padding:12px 12px;margin:10px 0}
+  summary{cursor:pointer;font-weight:600}
+  .tabs{display:flex;gap:8px;flex-wrap:wrap;margin:14px 0}
+  .tab{border:1px solid #20314f;border-radius:10px;padding:8px 12px;cursor:pointer;background:#0e1d36;color:#cfe3ff}
+  .tab.active{border-color:#33b1ff;background:#0b233f;color:white;box-shadow:0 0 0 1px #2ea3ff inset}
+  .panel{display:none}
+  .panel.show{display:block;animation:fade .25s ease}
+  @keyframes fade{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+  .badge{padding:2px 8px;border-radius:999px;font-size:11px;border:1px solid #22446a;background:#0d2a41}
+  .list{margin:8px 0;padding-left:18px}
+  .list li{margin:4px 0}
+  .tag{border:1px dashed #2e4364;border-radius:6px;padding:4px 8px;display:inline-block;margin:4px 6px 0 0;color:#bed9ff}
+  .diagram{font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas; background:#071426;border:1px solid #123050;border-radius:12px;padding:12px;white-space:pre;overflow:auto}
+  .kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px;margin-top:8px}
+  .kpi{background:#0b223d;border:1px solid #184169;border-radius:14px;padding:10px}
+  .kpi b{font-size:22px;display:block}
+  .btn{background:#0f2d4b;border:1px solid #205c8f;color:#e6f3ff;border-radius:10px;padding:8px 12px;cursor:pointer}
+  .btn:active{transform:translateY(1px)}
+  input[type=number], select{background:#0b223f;border:1px solid #2a4a73;color:#eaf3ff;border-radius:8px;padding:6px 8px}
+  .row{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+  footer{color:#a8c7ff80;border-top:1px solid #1f2f4a;margin-top:20px}
+</style>
+</head>
+<body>
+<header>
+  <div class="wrap">
+    <h1>Interactive Caching Mechanisms</h1>
+    <div class="sub">Explore layers, strategies, and trade-offs — then experiment with a live cache simulator.</div>
+  </div>
+</header>
+
+<main class="wrap">
+  <div class="tabs" id="tabs">
+    <button class="tab active" data-tab="layers">Layers</button>
+    <button class="tab" data-tab="write">Write Policies</button>
+    <button class="tab" data-tab="evict">Eviction</button>
+    <button class="tab" data-tab="invalidate">Invalidation</button>
+    <button class="tab" data-tab="stampede">Stampede</button>
+    <button class="tab" data-tab="keysizing">Key Design & Sizing</button>
+    <button class="tab" data-tab="sim">Simulator</button>
+  </div>
+
+  <section class="panel show" id="layers">
+    <div class="grid">
+      <div class="card">
+        <h2>Multi-Layer Caching</h2>
+        <p>Real-world systems combine several layers to deliver low latency and offload expensive work from the origin.</p>
+        <span class="tag">Browser</span>
+        <span class="tag">CDN</span>
+        <span class="tag">Reverse Proxy</span>
+        <span class="tag">App In-Memory</span>
+        <span class="tag">Distributed (Redis/Memcached)</span>
+        <span class="tag">Database/Query Cache</span>
+        <pre class="diagram">Client ─▶ Browser Cache ─▶ CDN ══▶ Edge
+                  │             │
+                  ▼             ▼
+          Reverse Proxy     Distributed Cache (Redis)
+                  │             │
+                  ▼             ▼
+              App Cache ─────▶ Database
+        </pre>
+        <details>
+          <summary>When to use each</summary>
+          <ul class="list">
+            <li><b>Browser:</b> static assets; use <span class="badge">Cache-Control</span>, <span class="badge">ETag</span>, versioned URLs.</li>
+            <li><b>CDN:</b> global coverage, static & API GETs; set <span class="badge">max-age</span>/<span class="badge">s-maxage</span>.</li>
+            <li><b>Reverse Proxy:</b> microservice fan-in, TLS termination, response caching.</li>
+            <li><b>App in-memory:</b> hot objects, per-instance; fastest but not shared.</li>
+            <li><b>Distributed:</b> share across instances; supports locks, counters, pub/sub.</li>
+            <li><b>DB/Query cache:</b> materialized views, read replicas; mind staleness.</li>
+          </ul>
+        </details>
+      </div>
+      <div class="card">
+        <h2>Key concepts</h2>
+        <ul class="list">
+          <li><b>Hit Rate</b> — fraction served from cache.</li>
+          <li><b>Latency</b> — served faster at higher layers (browser & edge).</li>
+          <li><b>Freshness</b> — controlled with <span class="kbd">TTL</span>, validators (ETag/Last-Modified).</li>
+          <li><b>Consistency</b> — strong vs eventual across tiers.</li>
+          <li><b>Cost</b> — bandwidth & DB CPU savings vs memory spend.</li>
+        </ul>
+        <div class="kpis">
+          <div class="kpi"><b id="kpi-hit">--%</b>Projected Hit Rate</div>
+          <div class="kpi"><b id="kpi-lat">-- ms</b>P50 Latency (est.)</div>
+          <div class="kpi"><b id="kpi-save">--%</b>DB Offload</div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="panel" id="write">
+    <div class="grid">
+      <div class="card">
+        <h2>Write Strategies</h2>
+        <ul class="list">
+          <li><b>Write-through:</b> write DB then cache; simple, consistent, slower writes.</li>
+          <li><b>Write-back (write-behind):</b> write cache, flush async; fastest writes, needs durable queues.</li>
+          <li><b>Write-around:</b> write DB only; cache warms on reads; avoids polluting with cold data.</li>
+          <li><b>Read-through:</b> app asks cache; on miss, cache fetches & stores from origin.</li>
+        </ul>
+        <details><summary>Choosing strategy</summary>
+          <p>Use <b>write-through</b> for correctness-critical objects (balances); <b>write-back</b> for heavy write bursts; <b>write-around</b> when read locality is high; <b>read-through</b> for easy integration.</p>
+        </details>
+      </div>
+      <div class="card">
+        <h2>TTL & Freshness</h2>
+        <p>Pick TTLs based on business tolerance:</p>
+        <ul class="list">
+          <li>Static assets: days–months with versioned filenames.</li>
+          <li>Catalog/listing: minutes.</li>
+          <li>Profiles/carts/prices: seconds to minutes.</li>
+        </ul>
+        <p>Use <span class="kbd">stale-while-revalidate</span> and <span class="kbd">stale-if-error</span> at CDNs/reverse proxies to mask spikes and outages.</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="panel" id="evict">
+    <div class="grid">
+      <div class="card">
+        <h2>Eviction Policies</h2>
+        <ul class="list">
+          <li><b>LRU</b> — Least Recently Used (great for temporal locality).</li>
+          <li><b>LFU</b> — Least Frequently Used (handles hot sets better).</li>
+          <li><b>FIFO</b> — First In First Out (simple; can evict hot items).</li>
+          <li><b>Random</b> — baseline and stampede-friendly.</li>
+          <li><b>Window-TinyLFU</b> — hybrid used by modern caches (Caffeine).</li>
+        </ul>
+        <details><summary>Tip</summary><p>When workload skew is high (Zipf α ≥ 1), LFU/TinyLFU beats LRU. For bursty recency, LRU shines.</p></details>
+      </div>
+      <div class="card">
+        <h2>Avoiding Hot-Key Pain</h2>
+        <ul class="list">
+          <li>Shard by key with consistent hashing; avoid single-node hotspots.</li>
+          <li>Apply request coalescing (single-flight) per key.</li>
+          <li>Use <span class="kbd">local cache</span> + <span class="kbd">distributed cache</span> to reduce network hops.</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <section class="panel" id="invalidate">
+    <div class="grid">
+      <div class="card">
+        <h2>Invalidation</h2>
+        <ul class="list">
+          <li><b>Explicit:</b> delete by key, tag, or prefix when source changes.</li>
+          <li><b>Time-based:</b> TTL expiry.</li>
+          <li><b>Versioned keys:</b> e.g. <code>product:{id}:v{hash}</code> to atomically roll content.</li>
+          <li><b>Event-driven:</b> pub/sub to broadcast changes to all nodes.</li>
+        </ul>
+      </div>
+      <div class="card">
+        <h2>Cache Consistency</h2>
+        <ul class="list">
+          <li>Use <b>write fences</b> (update DB → bump version → write cache).</li>
+          <li>Prefer <b>idempotent</b> upserts for cached blobs.</li>
+          <li>Guarantee <b>ordering</b> per key (e.g., partitioned queue).</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <section class="panel" id="stampede">
+    <div class="grid">
+      <div class="card">
+        <h2>Stampede Protection</h2>
+        <ul class="list">
+          <li><b>Mutex per key:</b> only one origin fetch on miss.</li>
+          <li><b>Probabilistic Early Expiration:</b> add jitter; refresh before TTL hits 0.</li>
+          <li><b>Stale-While-Revalidate:</b> serve stale for short window while refreshing.</li>
+          <li><b>Request hedging:</b> duplicate slow requests to a backup after a threshold.</li>
+        </ul>
+      </div>
+      <div class="card">
+        <h2>Observability</h2>
+        <ul class="list">
+          <li>Track <b>hit/miss</b>, <b>evictions</b>, <b>bytes in/out</b>, <b>origin latency</b>.</li>
+          <li>Per-key cardinality samples — find top talkers & stampede candidates.</li>
+          <li>Dashboards by layer (edge/proxy/app/redis) with percentile latencies.</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <section class="panel" id="keysizing">
+    <div class="grid">
+      <div class="card">
+        <h2>Cache Key Design</h2>
+        <ul class="list">
+          <li>Include all inputs that change output (locale, device, auth, version).</li>
+          <li>Normalize order, trim whitespace, lowercase where safe.</li>
+          <li>Use prefixes for group invalidation: <code>user:{id}:profile</code>.</li>
+          <li>Avoid unbounded keys (timestamps, random suffixes) that kill hit rate.</li>
+        </ul>
+      </div>
+      <div class="card">
+        <h2>Sizing Cheatsheet</h2>
+        <ul class="list">
+          <li>Capacity ≈ <b>Hot set</b> (top N items) × average object size × (replicas).</li>
+          <li>Start with <b>Zipf α=1.0</b>, measure & tune.</li>
+          <li>Aim for <b>70–95% hit rate</b> where origin is expensive.</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <section class="panel" id="sim">
+    <div class="card">
+      <h2>Cache Hit-Rate Simulator</h2>
+      <p>Generate a synthetic access pattern and compare eviction policies.</p>
+      <div class="row">
+        <label>Unique items <input id="items" type="number" min="50" max="100000" value="5000"></label>
+        <label>Requests <input id="reqs" type="number" min="1000" max="500000" value="30000"></label>
+        <label>Cache size <input id="size" type="number" min="10" max="100000" value="500"></label>
+        <label>Skew α (Zipf) <input id="alpha" type="number" step="0.1" min="0.1" max="2.0" value="1.0"></label>
+        <label>Policy 
+          <select id="policy">
+            <option value="LRU">LRU</option>
+            <option value="LFU">LFU</option>
+            <option value="FIFO">FIFO</option>
+            <option value="RND">Random</option>
+          </select>
+        </label>
+        <button class="btn" id="run">Run</button>
+      </div>
+      <div class="kpis">
+        <div class="kpi"><b id="hit">--%</b>Hit Rate</div>
+        <div class="kpi"><b id="miss">--%</b>Miss Rate</div>
+        <div class="kpi"><b id="evic">--</b>Evictions</div>
+      </div>
+      <details>
+        <summary>What does α mean?</summary>
+        <p>Higher α concentrates requests on a small hot set (more locality). Lower α approaches uniform traffic.</p>
+      </details>
+    </div>
+  </section>
+</main>
+
+<footer class="wrap">
+  <p>Built for hands-on learning. Tweak parameters, observe trade-offs, and apply layered caching in your next design.</p>
+</footer>
+
+<script>
+// Tab handling
+const tabs = document.querySelectorAll('.tab');
+const panels = document.querySelectorAll('.panel');
+tabs.forEach(t=>t.addEventListener('click',()=>{
+  tabs.forEach(x=>x.classList.remove('active')); t.classList.add('active');
+  panels.forEach(p=>p.classList.remove('show'));
+  document.getElementById(t.dataset.tab).classList.add('show');
+}));
+
+// Simple KPI estimates for landing panel
+function kpiEstimate(){
+  const hit = 0.72; // illustrative
+  document.getElementById('kpi-hit').textContent = Math.round(hit*100)+'%';
+  document.getElementById('kpi-lat').textContent = Math.round(120 - hit*80) + ' ms';
+  document.getElementById('kpi-save').textContent = Math.round(hit*100)+'%';
+}
+kpiEstimate();
+
+// Zipf sampler
+function zipf(n, alpha){
+  const weights = new Array(n);
+  let sum = 0;
+  for(let i=1;i<=n;i++){ sum += 1/Math.pow(i, alpha); }
+  for(let i=1;i<=n;i++){ weights[i-1] = (1/Math.pow(i, alpha))/sum; }
+  const prefix = new Array(n);
+  let c=0; for(let i=0;i<n;i++){ c += weights[i]; prefix[i]=c; }
+  return function(){
+    const r = Math.random();
+    let lo=0, hi=n-1;
+    while(lo<hi){
+      const mid = (lo+hi)>>1;
+      if(prefix[mid] < r) lo = mid+1; else hi=mid;
+    }
+    return lo; // item id 0..n-1
+  }
+}
+
+// Policies
+class LRU{
+  constructor(cap){ this.cap=cap; this.map=new Map(); }
+  has(k){ return this.map.has(k); }
+  get(k){ if(!this.map.has(k)) return false; const v=this.map.get(k); this.map.delete(k); this.map.set(k,v); return true; }
+  put(k){
+    if(this.map.has(k)){ this.map.delete(k); this.map.set(k,1); return 0; }
+    if(this.map.size>=this.cap){ const fk=this.map.keys().next().value; this.map.delete(fk); this.map.set(k,1); return 1; }
+    this.map.set(k,1); return 0;
+  }
+}
+class FIFO{
+  constructor(cap){ this.cap=cap; this.q=[]; this.set=new Set(); }
+  has(k){ return this.set.has(k); }
+  get(k){ return this.set.has(k); }
+  put(k){
+    if(this.set.has(k)) return 0;
+    if(this.q.length>=this.cap){ const x=this.q.shift(); this.set.delete(x); this.q.push(k); this.set.add(k); return 1; }
+    this.q.push(k); this.set.add(k); return 0;
+  }
+}
+class LFU{
+  constructor(cap){ this.cap=cap; this.count=new Map(); }
+  has(k){ return this.count.has(k); }
+  get(k){ if(!this.count.has(k)) return false; this.count.set(k, this.count.get(k)+1); return true; }
+  put(k){
+    if(this.count.has(k)){ this.count.set(k, this.count.get(k)+1); return 0; }
+    if(this.count.size>=this.cap){
+      // evict min count; tie-break random
+      let min=Infinity; this.count.forEach(v=>{ if(v<min) min=v; });
+      const cands=[]; this.count.forEach((v,key)=>{ if(v===min) cands.push(key); });
+      const victim = cands[Math.floor(Math.random()*cands.length)];
+      this.count.delete(victim);
+      this.count.set(k,1);
+      return 1;
+    }
+    this.count.set(k,1); return 0;
+  }
+}
+class RND{
+  constructor(cap){ this.cap=cap; this.arr=[]; this.set=new Set(); }
+  has(k){ return this.set.has(k); }
+  get(k){ return this.set.has(k); }
+  put(k){
+    if(this.set.has(k)) return 0;
+    if(this.arr.length>=this.cap){
+      const victimIndex = Math.floor(Math.random()*this.arr.length);
+      const victim = this.arr[victimIndex];
+      this.set.delete(victim);
+      this.arr[victimIndex] = k;
+      this.set.add(k);
+      return 1;
+    }
+    this.arr.push(k); this.set.add(k); return 0;
+  }
+}
+
+function runSim(){
+  const n = parseInt(document.getElementById('items').value,10);
+  const reqs = parseInt(document.getElementById('reqs').value,10);
+  const size = parseInt(document.getElementById('size').value,10);
+  const alpha = parseFloat(document.getElementById('alpha').value);
+  const policy = document.getElementById('policy').value;
+  const sampler = zipf(n, alpha);
+  let cache;
+  if(policy==='LRU') cache = new LRU(size);
+  else if(policy==='FIFO') cache = new FIFO(size);
+  else if(policy==='LFU') cache = new LFU(size);
+  else cache = new RND(size);
+
+  let hits=0, ev=0;
+  for(let i=0;i<reqs;i++){
+    const k = sampler();
+    if(cache.get(k)) { hits++; }
+    else { ev += cache.put(k); }
+  }
+  const hitRate = hits/reqs;
+  document.getElementById('hit').textContent = (hitRate*100).toFixed(1)+'%';
+  document.getElementById('miss').textContent = ((1-hitRate)*100).toFixed(1)+'%';
+  document.getElementById('evic').textContent = ev;
+}
+document.getElementById('run').addEventListener('click', runSim);
+</script>
+</body>
+</html>
